@@ -1,8 +1,8 @@
 """Markdown report generator."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from .models import CampaignReport
 from .owasp import OWASP_LLM_TOP10, describe

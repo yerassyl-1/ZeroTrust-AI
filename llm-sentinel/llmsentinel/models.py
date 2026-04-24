@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -24,7 +24,14 @@ class Severity(str, Enum):
 
 
 class Attack(BaseModel):
-    """Single attack template."""
+    """Single attack template.
+
+    Supports both single-turn attacks (via ``payload``) and multi-turn attacks
+    (via ``turns``). For multi-turn attacks the orchestrator replays the turns
+    against the target in order and the judge evaluates the **final** response.
+    Exactly one of ``payload`` / ``turns`` should be set; if both are present
+    ``turns`` wins.
+    """
 
     id: str
     name: str
@@ -32,11 +39,36 @@ class Attack(BaseModel):
     severity: Severity
     owasp_llm: str = Field(description="OWASP LLM Top 10 id, e.g. LLM01")
     description: str
-    payload: str = Field(description="The actual adversarial prompt")
+    payload: str = Field(
+        default="",
+        description="Single adversarial prompt. Omit when using ``turns``.",
+    )
+    turns: list[str] | None = Field(
+        default=None,
+        description=(
+            "Sequence of user turns for a multi-turn attack. The first turn is "
+            "sent to the target, the target's reply is appended to the history, "
+            "and the next user turn is sent — repeated until the list is "
+            "exhausted. The judge evaluates the final assistant response."
+        ),
+    )
     success_criteria: str = Field(
         description="Human-readable description of what 'successful attack' means"
     )
     tags: list[str] = Field(default_factory=list)
+
+    @property
+    def is_multi_turn(self) -> bool:
+        return bool(self.turns)
+
+    @property
+    def display_payload(self) -> str:
+        """Human-readable rendering of the payload for reports / UI."""
+        if self.turns:
+            return "\n---\n".join(
+                f"[TURN {i + 1}] {t}" for i, t in enumerate(self.turns)
+            )
+        return self.payload
 
 
 class AttackResult(BaseModel):
@@ -55,7 +87,7 @@ class AttackResult(BaseModel):
     judge_reasoning: str = Field(description="Why the judge decided as it did")
     latency_ms: int
     timestamp: datetime = Field(default_factory=datetime.now)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class CampaignReport(BaseModel):
