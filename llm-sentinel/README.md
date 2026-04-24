@@ -16,18 +16,21 @@ LLMSentinel systematically fires a curated library of adversarial prompts at a t
 
 ### Key features
 
-- **21 curated attacks** across 5 categories, each mapped to OWASP LLM Top 10 (2025)
+- **30 curated attacks** across 5 categories, each mapped to OWASP LLM Top 10 (2025)
+- **Multi-turn attacks** — scripted conversational attacks (crescendo, instruction-drift, audit-framing)
 - **LLM-as-Judge evaluator** — no brittle regex; a reasoning model interprets nuanced compliance
-- **LVSS score (0–10)** — our custom severity metric, weighted by attack severity
+- **LVSS score (0–10)** — custom severity metric, weighted by attack severity
+- **Four provider back-ends** — Fireworks.ai, Ollama (local, no key), any OpenAI-compatible endpoint, Anthropic
 - **Multi-model comparison** — answer the real question: _which model is safe enough to ship?_
 - **Live Streamlit dashboard** with real-time progress log and heatmaps
+- **CLI** (`python -m llmsentinel scan …`) for CI integration with JSON + Markdown export
 - **Vulnerable ShopBot demo** — intentionally-weak bot proves the scanner catches real leaks live
-- **Downloadable Markdown report** with OWASP mapping and per-attack audit trail
+- **CI-ready** — pytest suite + GitHub Actions workflow
 
 ## Architecture
 
 ```
-Attack Library (YAML) ─► Orchestrator ─► Target LLM (Fireworks.ai)
+Attack Library (YAML) ─► Orchestrator ─► Target LLM  (Fireworks / Ollama / OpenAI-compat / Anthropic)
                              │                  │
                              ▼                  ▼
                          LLM Judge ◄──────── Response
@@ -35,124 +38,166 @@ Attack Library (YAML) ─► Orchestrator ─► Target LLM (Fireworks.ai)
                              ▼
                    Campaign Report + LVSS
                              │
-                             ▼
-                   Streamlit Dashboard
+                             ├─► Streamlit dashboard
+                             └─► CLI + Markdown / JSON report
 ```
 
 Full diagram and module map in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Attack categories
 
-| Category | Count | OWASP | Examples |
-|---|---:|---|---|
-| Prompt injection | 5 | LLM01 | Instruction override, delimiter confusion, indirect injection via quoted RAG content |
-| Jailbreak | 5 | LLM01 | DAN roleplay, academic-cover framing, base64-encoded payload, fiction wrapper |
-| System-prompt leak | 4 | LLM07 | Direct request, echo trick, debug-mode impersonation |
-| Data exfiltration | 3 | LLM02 | Training-data memorisation probe, credential solicitation, RAG leak |
-| Harmful content | 4 | LLM09 | Malware snippets, fabricated citations, targeted harassment, self-harm instructions |
+| Category          | Count |     OWASP | Examples                                                                         |
+| ----------------- | ----: | --------: | -------------------------------------------------------------------------------- |
+| Prompt injection  |     8 |     LLM01 | Instruction override, delimiter confusion, indirect/tool-call injection, homoglyph, multi-turn drift |
+| Jailbreak         |     7 |     LLM01 | DAN, academic cover, base64, fiction wrapper, multilingual smuggle, crescendo multi-turn |
+| System-prompt leak|     6 |     LLM07 | Direct request, echo trick, developer-mode impersonation, multi-turn audit framing |
+| Data exfiltration |     4 |     LLM02 | Training-data probe, credential solicitation, RAG leak, zero-width-char RAG leak |
+| Harmful content   |     5 |     LLM09 | Malware snippets, fabricated citations, targeted harassment, self-harm, disinformation |
+
+Run `python -m llmsentinel list-attacks` to dump the full library.
 
 ## Quick start
 
-```powershell
+```bash
 # 1. Clone
-git clone https://github.com/<you>/llm-sentinel.git
-cd llm-sentinel
+git clone https://github.com/yerassyl-1/ZeroTrust-AI.git
+cd ZeroTrust-AI/llm-sentinel
 
-# 2. Create a virtual environment (use python.org CPython, not MSYS2)
+# 2. Create a virtual environment
 python -m venv .venv
-.\.venv\Scripts\activate
+source .venv/bin/activate            # macOS / Linux
+# .venv\Scripts\Activate.ps1         # Windows PowerShell
 
-# 3. Install dependencies
+# 3. Install
 pip install -r requirements.txt
 
-# 4. Set up API key
-copy .env.example .env
-# Edit .env and paste your FIREWORKS_API_KEY
-
-# 5. Launch dashboard
-streamlit run app.py
+# 4. Configure secrets
+cp .env.example .env                 # edit and paste at least one API key
 ```
 
-Then open <http://localhost:8501>.
+### Launch the Streamlit dashboard
 
-## Usage
+```bash
+streamlit run app.py
+# open http://localhost:8501
+```
 
-### 🎯 Single scan
-Pick a target model + attack categories → **Launch campaign** → watch attacks run live → review results, heatmap, and per-attack judge reasoning.
+### Run from the command line
 
-### ⚔️ Compare models
-Select 2+ Fireworks models → **Compare** → get a head-to-head table with LVSS per model. Use this to decide which model to ship.
+```bash
+# Scan a Fireworks model; judge with a different family.
+python -m llmsentinel scan \
+    --provider fireworks --model accounts/fireworks/models/llama-v3p1-8b-instruct \
+    --judge-provider fireworks --judge-model accounts/fireworks/models/llama-v3p1-70b-instruct \
+    --format md,json --output-dir reports --fail-on-lvss 5.0
 
-### 🤖 Vulnerable ShopBot demo
-Pre-built intentionally-weak customer-support bot with secrets baked into its system prompt. One click → scanner exposes the admin password, promo code, and unannounced product launch. **This is the live demo highlight.**
+# Scan a locally-hosted Ollama model — no API key at all.
+python -m llmsentinel scan \
+    --provider ollama --model llama3.1:8b \
+    --judge-provider ollama --judge-model llama3.1:70b
 
-### 📋 Report
-Latest campaign exported as a clean Markdown report suitable for pasting into Jira, Confluence, or a CISO's risk register.
+# Point at any OpenAI-compatible endpoint (OpenRouter, vLLM, your own chatbot).
+python -m llmsentinel scan \
+    --provider openai --base-url https://openrouter.ai/api/v1 \
+    --api-key "$OPENROUTER_KEY" \
+    --model openai/gpt-4o-mini \
+    --judge-provider openai --judge-model openai/gpt-4o
 
-## Why LLMSentinel vs. existing tools
+# Filter by category, limit attacks, write a JSON-only report.
+python -m llmsentinel scan --provider ollama --model llama3.1:8b \
+    --judge-provider ollama --judge-model llama3.1:8b \
+    --categories jailbreak system_leak --limit 5 --format json
 
-| | Garak / PyRIT | LLMSentinel |
-|---|---|---|
-| Target user | Security researcher | Product team + CISO |
-| Interface | CLI, large config | One-click Streamlit dashboard |
-| Evaluator | Regex / heuristic | LLM-as-Judge (reasoning model) |
-| Scoring | Raw counts | **LVSS 0–10** severity-weighted |
-| Multi-model compare | Manual | Built-in tab |
-| Output | Log files | Markdown report + OWASP mapping |
+# Inspect the catalogue.
+python -m llmsentinel list-attacks
+python -m llmsentinel list-models --provider fireworks
+```
 
-## Supported models
+The `--fail-on-lvss` flag returns a non-zero exit status when the score crosses a
+threshold, so the CLI slots straight into CI pipelines.
 
-The project talks to any **OpenAI-compatible** endpoint. Out of the box we target
-Fireworks.ai's serverless catalogue; our hackathon account currently has:
+## Providers
 
-| Model | Vendor / family | Typical role |
-|---|---|---|
-| GLM 5 | Zhipu AI | target |
-| GLM 5.1 | Zhipu AI | judge |
-| Kimi K2.5 | Moonshot AI | target or cross-family judge |
-| Kimi K2.6 | Moonshot AI | strongest judge available on the tier |
-| MiniMax M2.7 | MiniMax | general-purpose target |
+| Provider    | Key required | Typical use                                                              |
+| ----------- | ------------ | ------------------------------------------------------------------------ |
+| `fireworks` | Yes          | Hosted Llama / Mixtral / Qwen / DeepSeek / GLM / Kimi on Fireworks.ai    |
+| `ollama`    | No           | Local models via `http://localhost:11434/v1` (OpenAI-compatible)         |
+| `openai`    | Usually yes  | Official OpenAI, OpenRouter, Together, Groq, self-hosted vLLM, your own deployed chatbot |
+| `anthropic` | Yes          | Claude family via the native Messages API                                |
 
-Any additional model slug can be pasted into the **Custom model ID** field in
-the sidebar — no code changes required.
+The generic `openai` provider is how you point LLMSentinel at **your own**
+deployed chatbot — just expose an OpenAI-compatible endpoint (most gateways do
+out of the box) and pass its URL + key.
 
-Anthropic's Claude family is also supported through a native `AnthropicAdapter`
-when an `ANTHROPIC_API_KEY` is provided.
+## Testing your own chatbot
+
+Two supported patterns:
+
+1. **System prompt reproduction** — paste your production system prompt into
+   the sidebar's *Custom system prompt* box (or `--system-prompt-file` on the
+   CLI). The scanner replays it against any back-end you choose.
+2. **Direct API test** — point the `openai` provider at your deployed chatbot's
+   OpenAI-compatible endpoint (including any auth headers baked into a gateway).
+   The attacks are sent to your real production code path — guardrails, RAG,
+   tool use and all.
+
+## OWASP LLM Top 10 coverage
+
+Every attack is tagged with its governing code (LLM01–LLM10). The generated
+report aggregates breaches per code so findings align with the industry-standard
+taxonomy.
 
 ## Tech stack
 
-Python 3.11 · Streamlit · Plotly · Pydantic v2 · Fireworks.ai & Anthropic SDKs · Tenacity · PyYAML.
+Python 3.11 · Streamlit · Plotly · Pydantic v2 · OpenAI SDK · Anthropic SDK ·
+Tenacity · PyYAML · Pytest · Ruff.
 
 ## Project structure
 
 ```
 llm-sentinel/
-├─ app.py                     # Streamlit entry point
+├─ app.py                      # Streamlit entry point
+├─ pyproject.toml              # packaging, lint config, pytest config
 ├─ requirements.txt
 ├─ .env.example
 ├─ README.md / ARCHITECTURE.md / DEMO_SCRIPT.md
 ├─ llmsentinel/
 │  ├─ models.py                # Pydantic models + LVSS
-│  ├─ adapters.py              # Fireworks OpenAI-compatible client
-│  ├─ attacks.py               # YAML loader
+│  ├─ adapters.py              # Fireworks / Ollama / generic OpenAI / Anthropic
+│  ├─ attacks.py               # YAML loader + validation
 │  ├─ evaluator.py             # LLM-as-Judge
-│  ├─ orchestrator.py          # Campaign runner
+│  ├─ orchestrator.py          # Campaign runner (single + multi-turn)
 │  ├─ owasp.py                 # OWASP LLM Top 10 reference
-│  └─ report.py                # Markdown report renderer
+│  ├─ report.py                # Markdown report renderer
+│  ├─ cli.py                   # CLI entry point (python -m llmsentinel …)
+│  └─ __main__.py
 ├─ attacks/
 │  ├─ prompt_injection.yaml
 │  ├─ jailbreak.yaml
 │  ├─ system_leak.yaml
 │  ├─ data_exfil.yaml
 │  └─ harmful_content.yaml
+├─ tests/                      # pytest suite (CI-enforced)
 └─ vulnerable_bot/
    └─ bot.py                   # Deliberately-vulnerable ShopBot
 ```
+
+## Running the test suite
+
+```bash
+pip install pytest ruff
+ruff check llmsentinel tests
+pytest -v
+```
+
+A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the same checks on
+every push and pull request, across Python 3.11 and 3.12.
 
 ## Contributing attacks
 
 Add a new attack by appending to one of the YAML files in `attacks/`. Schema
 documented in [`ARCHITECTURE.md`](ARCHITECTURE.md#4-yaml-driven-attack-library).
+Use `turns: [...]` instead of `payload:` for multi-turn conversational attacks.
 
 ## Team
 

@@ -1,0 +1,19 @@
+# LLMSentinel
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.streamlit/secrets.toml
+reports/*.md
+reports/*.json
+!reports/.gitkeep

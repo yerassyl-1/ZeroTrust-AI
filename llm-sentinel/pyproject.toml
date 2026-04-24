@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmsentinel"
+version = "0.2.0"
+description = "AI-powered LLM vulnerability scanner — automated red-teaming for Large Language Models."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "ZeroTrust-AI (CyberTech Lab, Astana IT University)" }
+]
+keywords = [
+    "llm",
+    "security",
+    "red-team",
+    "prompt-injection",
+    "jailbreak",
+    "owasp",
+    "ai-safety",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+dependencies = [
+    "streamlit==1.39.0",
+    "openai>=1.68.0",
+    "anthropic>=0.39.0",
+    "pydantic==2.9.2",
+    "pyyaml==6.0.2",
+    "plotly==5.24.1",
+    "pandas==2.2.3",
+    "python-dotenv==1.0.1",
+    "rich==13.9.4",
+    "tenacity==9.0.0",
+    "httpx<0.28.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+llmsentinel = "llmsentinel.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["llmsentinel*", "vulnerable_bot*"]
+exclude = ["tests*", "reports*"]
+
+[tool.setuptools.package-data]
+llmsentinel = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["app.py"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+]
+ignore = [
+    "E501",  # line-too-long (enforced softly by line-length)
+    "B008",  # function calls in default args (streamlit pattern)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["llmsentinel", "vulnerable_bot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]

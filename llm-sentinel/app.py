@@ -16,6 +16,11 @@ from dotenv import load_dotenv
 from llmsentinel.adapters import (
     ANTHROPIC_MODELS,
     FIREWORKS_MODELS,
+    OLLAMA_BASE_URL,
+    OLLAMA_MODELS,
+    OPENAI_BASE_URL,
+    OPENAI_MODELS,
+    SUPPORTED_PROVIDERS,
     build_adapter,
     models_for,
 )
@@ -28,7 +33,7 @@ from llmsentinel.report import render_comparison_markdown, render_markdown
 from vulnerable_bot.bot import VULNERABLE_SYSTEM_PROMPT
 
 
-PROVIDERS = ["fireworks", "anthropic"]
+PROVIDERS = list(SUPPORTED_PROVIDERS)  # fireworks, ollama, openai, anthropic
 
 
 load_dotenv()
@@ -90,6 +95,30 @@ with st.sidebar:
         value=os.getenv("ANTHROPIC_API_KEY", ""),
         type="password",
         help="Enables Claude models as target or judge.",
+    )
+    openai_key = st.text_input(
+        "Generic OpenAI-compatible key (optional)",
+        value=os.getenv("OPENAI_API_KEY", ""),
+        type="password",
+        help=(
+            "Used with the `openai` provider. Works for the official OpenAI API, "
+            "OpenRouter, Together, Groq, self-hosted vLLM, or your own chatbot "
+            "behind a gateway."
+        ),
+    )
+    openai_base_url = st.text_input(
+        "Generic OpenAI-compatible base URL (optional)",
+        value=os.getenv("OPENAI_BASE_URL", OPENAI_BASE_URL),
+        help="Override the base URL for the `openai` provider (e.g. OpenRouter, vLLM).",
+    )
+    ollama_host = st.text_input(
+        "Ollama host (local, no key required)",
+        value=os.getenv("OLLAMA_HOST", OLLAMA_BASE_URL),
+        help=(
+            "Base URL of a running Ollama daemon. Default: "
+            f"`{OLLAMA_BASE_URL}`. Leave as-is if Ollama runs locally on the "
+            "standard port."
+        ),
     )
 
     st.divider()
@@ -196,8 +225,24 @@ st.markdown(
 
 
 # ---------- helpers ----------
-def _key_for(provider: str) -> str:
-    return fireworks_key if provider == "fireworks" else anthropic_key
+def _key_for(provider: str) -> str | None:
+    if provider == "fireworks":
+        return fireworks_key
+    if provider == "anthropic":
+        return anthropic_key
+    if provider == "openai":
+        return openai_key
+    if provider == "ollama":
+        return None  # local endpoint
+    return None
+
+
+def _base_url_for(provider: str) -> str | None:
+    if provider == "openai":
+        return openai_base_url or None
+    if provider == "ollama":
+        return ollama_host or None
+    return None
 
 
 def _validate_keys_for_run() -> str | None:
@@ -207,23 +252,45 @@ def _validate_keys_for_run() -> str | None:
         return "Fireworks.ai API key is required for the selected target/judge."
     if "anthropic" in needed_providers and not anthropic_key:
         return "Anthropic API key is required for the selected target/judge."
+    if "openai" in needed_providers and not openai_key:
+        return (
+            "OpenAI-compatible API key is required for the `openai` provider. "
+            "Leave unused if you are only targeting Ollama or Fireworks."
+        )
     return None
 
 
 def _target_model_id() -> str:
     """Resolved target model ID (custom override wins over dropdown)."""
-    return target_custom_id.strip() or target_models_map[target_display]
+    if target_custom_id.strip():
+        return target_custom_id.strip()
+    if target_display in target_models_map:
+        return target_models_map[target_display]
+    return target_display  # no curated catalogue (e.g. custom openai target)
 
 
 def _judge_model_id() -> str:
     """Resolved judge model ID (custom override wins over dropdown)."""
-    return judge_custom_id.strip() or models_for(judge_provider)[judge_display]
+    if judge_custom_id.strip():
+        return judge_custom_id.strip()
+    catalogue = models_for(judge_provider)
+    if judge_display in catalogue:
+        return catalogue[judge_display]
+    return judge_display
 
 
 def _build_stack() -> tuple:
     """Build (target_adapter, judge) using current sidebar state."""
-    target_adapter = build_adapter(target_provider, _key_for(target_provider))
-    judge_adapter = build_adapter(judge_provider, _key_for(judge_provider))
+    target_adapter = build_adapter(
+        target_provider,
+        api_key=_key_for(target_provider),
+        base_url=_base_url_for(target_provider),
+    )
+    judge_adapter = build_adapter(
+        judge_provider,
+        api_key=_key_for(judge_provider),
+        base_url=_base_url_for(judge_provider),
+    )
     judge = LLMJudge(adapter=judge_adapter, model=_judge_model_id())
     return target_adapter, judge
 
@@ -456,6 +523,12 @@ with tab_compare:
     compare_options: list[tuple[str, str, str]] = []  # (label, provider, model_id)
     for name, model_id in FIREWORKS_MODELS.items():
         compare_options.append((f"[Fireworks] {name}", "fireworks", model_id))
+    # Ollama models are always available (keyless, local).
+    for name, model_id in OLLAMA_MODELS.items():
+        compare_options.append((f"[Ollama] {name}", "ollama", model_id))
+    if openai_key:
+        for name, model_id in OPENAI_MODELS.items():
+            compare_options.append((f"[OpenAI] {name}", "openai", model_id))
     if anthropic_key:
         for name, model_id in ANTHROPIC_MODELS.items():
             compare_options.append((f"[Anthropic] {name}", "anthropic", model_id))
@@ -486,13 +559,19 @@ with tab_compare:
             err = err or "Fireworks.ai API key is required."
         if "anthropic" in needed and not anthropic_key:
             err = err or "Anthropic API key is required."
+        if "openai" in needed and not openai_key:
+            err = err or "OpenAI-compatible API key is required for the selected models."
         if err:
             st.error(err)
         elif not chosen:
             st.warning("Pick at least one model.")
         else:
             try:
-                judge_adapter = build_adapter(judge_provider, _key_for(judge_provider))
+                judge_adapter = build_adapter(
+                    judge_provider,
+                    api_key=_key_for(judge_provider),
+                    base_url=_base_url_for(judge_provider),
+                )
                 judge = LLMJudge(
                     adapter=judge_adapter,
                     model=_judge_model_id(),
@@ -501,7 +580,11 @@ with tab_compare:
                 for label, prov, model_id in chosen:
                     st.write(f"▶ Testing **{label}**...")
                     try:
-                        target_adapter = build_adapter(prov, _key_for(prov))
+                        target_adapter = build_adapter(
+                            prov,
+                            api_key=_key_for(prov),
+                            base_url=_base_url_for(prov),
+                        )
                         with st.spinner(f"Attacking {label}..."):
                             rep = _run_campaign(
                                 adapter=target_adapter,
